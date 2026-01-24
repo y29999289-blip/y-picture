@@ -4,8 +4,8 @@
       <a-col flex="200px">
         <router-link to="/">
           <div class="title-bar">
-            <img class="logo" src="../assets/logo.png" alt="logo" />
-            <div class="title">鱼皮云图库</div>
+            <img class="logo" src="https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=modern%20cloud%20collaboration%20logo%20with%20blue%20and%20white%20colors%2C%20abstract%20cloud%20shape%20with%20team%20collaboration%20symbol%2C%20professional%20and%20clean%20design&image_size=square_hd" alt="logo" />
+            <div class="title">云图协创平台</div>
           </div>
         </router-link>
       </a-col>
@@ -87,11 +87,6 @@ const originItems = [
     key: '/admin/spaceManage',
     label: '空间管理',
     title: '空间管理',
-  },
-  {
-    key: 'others',
-    label: h('a', { href: 'https://www.codefather.cn', target: '_blank' }, '编程导航'),
-    title: '编程导航',
   },
 ]
 

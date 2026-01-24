@@ -33,14 +33,28 @@
           空间分析
         </a-button>
         <a-button v-if="canEditPicture" :icon="h(EditOutlined)" @click="doBatchEdit"> 批量编辑</a-button>
+        <a-button
+          v-if="canDeletePicture"
+          :icon="h(DeleteOutlined)"
+          type="default"
+          @click="isRecycleBinVisible = true"
+        >
+          回收站
+        </a-button>
         <a-tooltip
           :title="`占用空间 ${formatSize(space.totalSize)} / ${formatSize(space.maxSize)}`"
         >
-          <a-progress
-            type="circle"
-            :size="42"
-            :percent="((space.totalSize * 100) / space.maxSize).toFixed(1)"
-          />
+          <a-button
+            type="text"
+            style="padding: 0"
+            @click="navigateToSpaceAnalyze"
+          >
+            <a-progress
+              type="circle"
+              :size="42"
+              :percent="((space.totalSize * 100) / space.maxSize).toFixed(1)"
+            />
+          </a-button>
         </a-tooltip>
       </a-space>
     </a-flex>
@@ -75,6 +89,62 @@
       :pictureList="dataList"
       :onSuccess="onBatchEditPictureSuccess"
     />
+    <!-- 回收站弹窗 -->
+    <a-modal
+      v-model:visible="isRecycleBinVisible"
+      title="回收站"
+      :footer="null"
+      width="90%"
+      destroy-on-close
+    >
+      <!-- 回收站图片列表 -->
+      <a-list
+        :grid="{ gutter: 16, xs: 1, sm: 2, md: 3, lg: 4, xl: 5 }"
+        :data-source="recycleBinList"
+        :loading="isRecycleBinLoading"
+      >
+        <template #renderItem="{ item: picture }">
+          <a-list-item style="padding: 0">
+            <a-card hoverable style="width: 100%; height: 100%;">
+              <template #cover>
+                <div style="height: 180px; overflow: hidden; display: flex; align-items: center; justify-content: center; background-color: #f5f5f5;">
+                  <img
+                    :alt="picture.name"
+                    :src="picture.thumbnailUrl ?? picture.url"
+                    style="max-height: 100%; max-width: 100%; object-fit: contain"
+                  />
+                </div>
+              </template>
+              <a-card-meta :title="picture.name" style="margin-bottom: 8px;">
+                <template #description>
+                  <div style="display: flex; gap: 4px; margin-top: 4px;">
+                    <a-tag color="green" style="font-size: 12px; padding: 0 6px;">
+                      {{ picture.category ?? '默认' }}
+                    </a-tag>
+                  </div>
+                </template>
+              </a-card-meta>
+              <div style="display: flex; gap: 8px; justify-content: center; margin-top: 8px;">
+                <a-button size="small" type="primary" @click="handleRestore(picture.id)" style="width: 80px;">
+                  恢复
+                </a-button>
+                <a-popconfirm
+                  title="确定要彻底删除这张图片吗？"
+                  ok-text="确定"
+                  cancel-text="取消"
+                  ok-type="danger"
+                  @confirm="handleDelete(picture.id)"
+                >
+                  <a-button size="small" danger style="width: 80px;">
+                    彻底删除
+                  </a-button>
+                </a-popconfirm>
+              </div>
+            </a-card>
+          </a-list-item>
+        </template>
+      </a-list>
+    </a-modal>
   </div>
 </template>
 
@@ -84,6 +154,9 @@ import { getSpaceVoByIdUsingGet } from '@/api/spaceController.ts'
 import { message } from 'ant-design-vue'
 import {
   listPictureVoByPageUsingPost,
+  listRecycleBinPictureByPageUsingPost,
+  restorePictureUsingPost,
+  physicalDeletePictureUsingPost,
   searchPictureByColorUsingPost,
 } from '@/api/pictureController.ts'
 import { formatSize } from '@/utils'
@@ -92,7 +165,7 @@ import PictureSearchForm from '@/components/PictureSearchForm.vue'
 import { ColorPicker } from 'vue3-colorpicker'
 import 'vue3-colorpicker/style.css'
 import BatchEditPictureModal from '@/components/BatchEditPictureModal.vue'
-import { BarChartOutlined, EditOutlined, TeamOutlined } from '@ant-design/icons-vue'
+import { BarChartOutlined, DeleteOutlined, EditOutlined, TeamOutlined } from '@ant-design/icons-vue'
 import { SPACE_PERMISSION_ENUM, SPACE_TYPE_MAP } from '../constants/space.ts'
 
 interface Props {
@@ -225,6 +298,75 @@ const doBatchEdit = () => {
   }
 }
 
+// ---- 回收站功能 -----
+// 回收站弹窗状态
+const isRecycleBinVisible = ref(false)
+// 回收站图片列表
+const recycleBinList = ref<API.PictureVO[]>([])
+// 回收站加载状态
+const isRecycleBinLoading = ref(false)
+
+// 获取回收站数据
+const fetchRecycleBinData = async () => {
+  isRecycleBinLoading.value = true
+  try {
+    const res = await listRecycleBinPictureByPageUsingPost({
+      spaceId: props.id,
+      current: 1,
+      pageSize: 20
+    })
+    if (res.data.code === 0 && res.data.data) {
+      recycleBinList.value = res.data.data.records ?? []
+    } else {
+      message.error('获取回收站数据失败，' + res.data.message)
+    }
+  } catch (e: any) {
+    message.error('获取回收站数据失败：' + e.message)
+  } finally {
+    isRecycleBinLoading.value = false
+  }
+}
+
+// 恢复图片
+const handleRestore = async (pictureId: number) => {
+  try {
+    const res = await restorePictureUsingPost({ id: pictureId })
+    if (res.data.code === 0) {
+      message.success('恢复成功')
+      fetchRecycleBinData()
+      fetchData()
+      fetchSpaceDetail()
+    } else {
+      message.error('恢复失败')
+    }
+  } catch (e: any) {
+    message.error('恢复失败：' + e.message)
+  }
+}
+
+// 彻底删除图片
+const handleDelete = async (pictureId: number) => {
+  try {
+    const res = await physicalDeletePictureUsingPost({ id: pictureId })
+    if (res.data.code === 0) {
+      message.success('已彻底删除')
+      fetchRecycleBinData()
+      fetchSpaceDetail()
+    } else {
+      message.error('彻底删除失败')
+    }
+  } catch (e: any) {
+    message.error('彻底删除失败：' + e.message)
+  }
+}
+
+// 监听回收站弹窗显示状态
+watch(() => isRecycleBinVisible.value, (newVal) => {
+  if (newVal) {
+    fetchRecycleBinData()
+  }
+})
+
 // 空间 id 改变时，必须重新获取数据
 watch(
   () => props.id,
@@ -233,6 +375,11 @@ watch(
     fetchData()
   },
 )
+
+// 跳转到空间分析页面
+const navigateToSpaceAnalyze = () => {
+  window.open(`/space_analyze?spaceId=${props.id}`, '_blank')
+}
 </script>
 
 <style scoped>

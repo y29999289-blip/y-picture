@@ -13,11 +13,25 @@
         @click="doMenuClick"
       />
     </a-layout-sider>
+    <!-- 关于弹窗 -->
+    <a-modal
+      v-model:open="isAboutModalVisible"
+      title="关于云图协创平台"
+      width="400"
+      @ok="handleAboutModalOk"
+    >
+      <div style="line-height: 2;">
+        <p><strong>平台版本：</strong> v1.0.0</p>
+        <p><strong>官方邮箱：</strong> support@yuntu.com</p>
+        <p><strong>官方联系电话：</strong> 400-123-4567</p>
+      </div>
+    </a-modal>
   </div>
 </template>
 <script lang="ts" setup>
 import { computed, h, ref, watchEffect } from 'vue'
-import { PictureOutlined, TeamOutlined, UserOutlined } from '@ant-design/icons-vue'
+import { PictureOutlined, TeamOutlined, UserOutlined, InfoCircleOutlined } from '@ant-design/icons-vue'
+import { Modal } from 'ant-design-vue'
 import { useRouter } from 'vue-router'
 import { useLoginUserStore } from '@/stores/useLoginUserStore.ts'
 import { SPACE_TYPE_ENUM } from '@/constants/space.ts'
@@ -25,6 +39,9 @@ import { listMyTeamSpaceUsingPost } from '@/api/spaceUserController.ts'
 import { message } from 'ant-design-vue'
 
 const loginUserStore = useLoginUserStore()
+
+// 关于弹窗状态
+const isAboutModalVisible = ref(false)
 
 // 固定的菜单列表
 const fixedMenuItems = [
@@ -42,6 +59,11 @@ const fixedMenuItems = [
     key: '/add_space?type=' + SPACE_TYPE_ENUM.TEAM,
     label: '创建团队',
     icon: () => h(TeamOutlined),
+  },
+  {
+    key: 'about',
+    label: '关于',
+    icon: () => h(InfoCircleOutlined),
   },
 ]
 
@@ -99,7 +121,16 @@ router.afterEach((to, from, next) => {
 
 // 路由跳转事件
 const doMenuClick = ({ key }) => {
-  router.push(key)
+  if (key === 'about') {
+    isAboutModalVisible.value = true
+  } else {
+    router.push(key)
+  }
+}
+
+// 处理关于弹窗确定按钮点击
+const handleAboutModalOk = () => {
+  isAboutModalVisible.value = false
 }
 </script>
 

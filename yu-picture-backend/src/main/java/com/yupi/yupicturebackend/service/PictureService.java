@@ -148,4 +148,36 @@ public interface PictureService extends IService<Picture> {
      * @param loginUser
      */
     CreateOutPaintingTaskResponse createPictureOutPaintingTask(CreatePictureOutPaintingTaskRequest createPictureOutPaintingTaskRequest, User loginUser);
+
+    /**
+     * 分页查询回收站图片
+     *
+     * @param pictureQueryRequest
+     * @param request
+     * @return
+     */
+    Page<PictureVO> listRecycleBinPictureByPage(PictureQueryRequest pictureQueryRequest, HttpServletRequest request);
+
+    /**
+     * 恢复图片
+     *
+     * @param pictureId
+     * @param loginUser
+     */
+    void restorePicture(long pictureId, User loginUser);
+
+    /**
+     * 物理删除图片
+     *
+     * @param pictureId
+     * @param loginUser
+     */
+    void physicalDeletePicture(long pictureId, User loginUser);
+
+    /**
+     * 查询单个图片（包含已删除的）
+     * @param pictureId 图片ID
+     * @return 图片对象
+     */
+    Picture getByIdIgnoreDelete(long pictureId);
 }

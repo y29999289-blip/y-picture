@@ -18,6 +18,8 @@ import com.yupi.yupicturebackend.manager.CosManager;
 import com.yupi.yupicturebackend.manager.FileManager;
 import com.yupi.yupicturebackend.manager.upload.FilePictureUpload;
 import com.yupi.yupicturebackend.manager.upload.PictureUploadTemplate;
+import com.yupi.yupicturebackend.manager.auth.SpaceUserAuthManager;
+import com.yupi.yupicturebackend.manager.auth.model.SpaceUserPermissionConstant;
 import com.yupi.yupicturebackend.manager.upload.UrlPictureUpload;
 import com.yupi.yupicturebackend.mapper.PictureMapper;
 import com.yupi.yupicturebackend.model.dto.file.UploadPictureResult;
@@ -86,6 +88,9 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture>
 
     @Resource
     private AliYunAiApi aliYunAiApi;
+
+    @Resource
+    private SpaceUserAuthManager spaceUserAuthManager;
 
     @Override
     public void validPicture(Picture picture) {
@@ -475,8 +480,11 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture>
 //        checkPictureAuth(loginUser, oldPicture);
         // 开启事务
         transactionTemplate.execute(status -> {
-            // 操作数据库
-            boolean result = this.removeById(pictureId);
+            // 操作数据库：逻辑删除，将isDelete设置为1
+            boolean result = this.lambdaUpdate()
+                    .set(Picture::getIsDelete, 1)
+                    .eq(Picture::getId, pictureId)
+                    .update();
             ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR);
             // 更新空间的使用额度，释放额度
             boolean update = spaceService.lambdaUpdate()
@@ -487,8 +495,8 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture>
             ThrowUtils.throwIf(!update, ErrorCode.OPERATION_ERROR, "额度更新失败");
             return true;
         });
-        // 异步清理文件
-        this.clearPictureFile(oldPicture);
+        // 逻辑删除时不清理文件，只有彻底删除时才清理
+        // this.clearPictureFile(oldPicture);
     }
 
     @Override
@@ -655,6 +663,140 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture>
             log.error("名称解析错误", e);
             throw new BusinessException(ErrorCode.OPERATION_ERROR, "名称解析错误");
         }
+    }
+
+    @Override
+    public Page<PictureVO> listRecycleBinPictureByPage(PictureQueryRequest pictureQueryRequest, HttpServletRequest request) {
+        // 校验参数
+        ThrowUtils.throwIf(pictureQueryRequest == null, ErrorCode.PARAMS_ERROR);
+        Long spaceId = pictureQueryRequest.getSpaceId();
+        ThrowUtils.throwIf(spaceId == null, ErrorCode.PARAMS_ERROR, "空间ID不能为空");
+        
+        // 获取登录用户
+        User loginUser = userService.getLoginUser(request);
+        
+        // 校验空间权限：具有删除权限的用户可以查看回收站
+        Space space = spaceService.getById(spaceId);
+        ThrowUtils.throwIf(space == null, ErrorCode.NOT_FOUND_ERROR, "空间不存在");
+        // 空间创建者或具有删除权限的用户可以查看回收站
+        boolean isOwner = space.getUserId().equals(loginUser.getId());
+        List<String> permissions = spaceUserAuthManager.getPermissionList(space, loginUser);
+        boolean hasDeletePermission = permissions.contains(SpaceUserPermissionConstant.PICTURE_DELETE);
+        if (!isOwner && !hasDeletePermission) {
+            throw new BusinessException(ErrorCode.NO_AUTH_ERROR, "没有权限查看该空间的回收站");
+        }
+        
+        // 分页参数
+        long current = pictureQueryRequest.getCurrent();
+        long size = pictureQueryRequest.getPageSize();
+        ThrowUtils.throwIf(size > 20, ErrorCode.PARAMS_ERROR, "每页大小不能超过20");
+        
+        // 查询回收站图片
+        Page<Picture> picturePage = new Page<>(current, size);
+        Page<Picture> recycleBinPage = this.baseMapper.selectRecycleBinPage(picturePage, spaceId);
+        
+        // 转换为VO并返回
+        return this.getPictureVOPage(recycleBinPage, request);
+    }
+
+    @Override
+    public void restorePicture(long pictureId, User loginUser) {
+        // 校验参数
+        ThrowUtils.throwIf(pictureId <= 0, ErrorCode.PARAMS_ERROR, "图片ID不能为空");
+        
+        // 查询图片信息（包含已删除的）
+        Picture picture = this.baseMapper.selectDeletedPicture(pictureId);
+        ThrowUtils.throwIf(picture == null, ErrorCode.NOT_FOUND_ERROR, "图片不存在");
+        
+        // 校验空间权限
+        Long spaceId = picture.getSpaceId();
+        ThrowUtils.throwIf(spaceId == null, ErrorCode.PARAMS_ERROR, "图片不属于任何空间");
+        
+        Space space = spaceService.getById(spaceId);
+        ThrowUtils.throwIf(space == null, ErrorCode.NOT_FOUND_ERROR, "图片所属空间不存在");
+        
+        // 只有空间创建者才能恢复图片
+        if (!space.getUserId().equals(loginUser.getId())) {
+            throw new BusinessException(ErrorCode.NO_AUTH_ERROR, "没有权限恢复该图片");
+        }
+        
+        // 执行恢复操作
+        int result = this.baseMapper.restorePicture(pictureId);
+        ThrowUtils.throwIf(result <= 0, ErrorCode.OPERATION_ERROR, "恢复图片失败");
+    }
+
+    /**
+     * 无鉴权的物理删除图片方法（供定时任务使用）
+     * @param pictureId 图片ID
+     * @return 是否删除成功
+     */
+    public boolean doPhysicalDelete(long pictureId) {
+        try {
+            // 查询图片信息（包含已删除的）
+            Picture picture = this.baseMapper.selectDeletedPicture(pictureId);
+            if (picture == null) {
+                log.warn("图片不存在，ID: {}", pictureId);
+                return false;
+            }
+            
+            // 开启事务
+            transactionTemplate.execute(status -> {
+                // 异步清理对象存储文件
+                this.clearPictureFile(picture);
+                
+                // 物理删除数据库记录
+                int result = this.baseMapper.physicalDeletePicture(pictureId);
+                ThrowUtils.throwIf(result <= 0, ErrorCode.OPERATION_ERROR, "彻底删除图片失败");
+                
+                // 更新空间使用额度
+                Long spaceId = picture.getSpaceId();
+                if (spaceId != null) {
+                    boolean update = spaceService.lambdaUpdate()
+                            .eq(Space::getId, spaceId)
+                            .setSql("totalSize = totalSize - " + picture.getPicSize())
+                            .setSql("totalCount = totalCount - 1")
+                            .update();
+                    ThrowUtils.throwIf(!update, ErrorCode.OPERATION_ERROR, "空间额度更新失败");
+                }
+                
+                return true;
+            });
+            return true;
+        } catch (Exception e) {
+            log.error("物理删除图片失败，ID: {}", pictureId, e);
+            return false;
+        }
+    }
+
+    @Override
+    public void physicalDeletePicture(long pictureId, User loginUser) {
+        // 校验参数
+        ThrowUtils.throwIf(pictureId <= 0, ErrorCode.PARAMS_ERROR, "图片ID不能为空");
+        
+        // 查询图片信息（包含已删除的）
+        Picture picture = this.baseMapper.selectDeletedPicture(pictureId);
+        ThrowUtils.throwIf(picture == null, ErrorCode.NOT_FOUND_ERROR, "图片不存在");
+        
+        // 校验空间权限
+        Long spaceId = picture.getSpaceId();
+        ThrowUtils.throwIf(spaceId == null, ErrorCode.PARAMS_ERROR, "图片不属于任何空间");
+        
+        Space space = spaceService.getById(spaceId);
+        ThrowUtils.throwIf(space == null, ErrorCode.NOT_FOUND_ERROR, "图片所属空间不存在");
+        
+        // 只有空间创建者才能彻底删除图片
+        if (!space.getUserId().equals(loginUser.getId())) {
+            throw new BusinessException(ErrorCode.NO_AUTH_ERROR, "没有权限彻底删除该图片");
+        }
+        
+        // 调用无鉴权的物理删除方法
+        boolean success = this.doPhysicalDelete(pictureId);
+        ThrowUtils.throwIf(!success, ErrorCode.OPERATION_ERROR, "彻底删除图片失败");
+    }
+
+    @Override
+    public Picture getByIdIgnoreDelete(long pictureId) {
+        return this.baseMapper.selectDeletedPicture(pictureId);
     }
 }
 

@@ -26,4 +26,11 @@
         totalCount,userId,createTime,
         editTime,updateTime,isDelete
     </sql>
+
+    <select id="selectByIdIgnoreDelete" resultMap="BaseResultMap">
+        SELECT
+        <include refid="Base_Column_List" />
+        FROM space
+        WHERE id = #{id}
+    </select>
 </mapper>

@@ -39,4 +39,12 @@
         isDelete,reviewStatus,reviewMessage,
         reviewerId,reviewTime
     </sql>
+
+    <select id="selectRecycleBinPage" resultMap="BaseResultMap">
+        SELECT
+        <include refid="Base_Column_List" />
+        FROM picture
+        WHERE isDelete = 1 AND spaceId = #{spaceId}
+        ORDER BY updateTime DESC
+    </select>
 </mapper>

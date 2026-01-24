@@ -419,4 +419,38 @@ public class PictureController {
         GetOutPaintingTaskResponse task = aliYunAiApi.getOutPaintingTask(taskId);
         return ResultUtils.success(task);
     }
+
+    /**
+     * 查看回收站列表
+     */
+    @PostMapping("/list/page/recycle")
+    @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.PICTURE_VIEW)
+    public BaseResponse<Page<PictureVO>> listRecycleBinPictureByPage(@RequestBody PictureQueryRequest pictureQueryRequest, HttpServletRequest request) {
+        Page<PictureVO> pictureVOPage = pictureService.listRecycleBinPictureByPage(pictureQueryRequest, request);
+        return ResultUtils.success(pictureVOPage);
+    }
+
+    /**
+     * 恢复图片
+     */
+    @PostMapping("/recycle/restore")
+    @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.PICTURE_EDIT)
+    public BaseResponse<Boolean> restorePicture(@RequestBody DeleteRequest deleteRequest, HttpServletRequest request) {
+        ThrowUtils.throwIf(deleteRequest == null || deleteRequest.getId() <= 0, ErrorCode.PARAMS_ERROR);
+        User loginUser = userService.getLoginUser(request);
+        pictureService.restorePicture(deleteRequest.getId(), loginUser);
+        return ResultUtils.success(true);
+    }
+
+    /**
+     * 彻底删除图片
+     */
+    @PostMapping("/recycle/delete")
+    @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.PICTURE_DELETE)
+    public BaseResponse<Boolean> physicalDeletePicture(@RequestBody DeleteRequest deleteRequest, HttpServletRequest request) {
+        ThrowUtils.throwIf(deleteRequest == null || deleteRequest.getId() <= 0, ErrorCode.PARAMS_ERROR);
+        User loginUser = userService.getLoginUser(request);
+        pictureService.physicalDeletePicture(deleteRequest.getId(), loginUser);
+        return ResultUtils.success(true);
+    }
 }
